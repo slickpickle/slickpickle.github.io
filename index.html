@@ -23,7 +23,7 @@
     }
     * { box-sizing: border-box; }
     [v-cloak] { display: none; }
-    html, body { margin: 0; height: 100%; }
+    html, body { margin: 0; height: 100%; overscroll-behavior: none; }
     body, button, input { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
     #app { position: relative; height: 100vh; height: 100dvh; overflow: hidden; color: var(--text); font-size: 14px; }
     #map { position: absolute; inset: 0; z-index: 1; background: #eef1ec; }
@@ -42,7 +42,7 @@
     h1 { font-size: 17px; margin: 0; color: var(--green); }
     .iconButton { border: 0; background: none; padding: 6px 10px; border-radius: 8px; color: var(--muted); }
     .iconButton:hover { background: var(--green-soft); }
-    .sheetToggle { display: none; }
+    .sheetToggle, .sheetHandle { display: none; }
 
     .search { position: relative; }
     .search input {
@@ -115,7 +115,15 @@
     @media (max-width: 700px) {
       .panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 60%; border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom); }
       .panelTop { padding: 10px 14px; gap: 9px; }
+      .panel.full { height: 100%; max-height: none; border-radius: 0; padding-top: env(safe-area-inset-top); }
+      .panel.moving { max-height: none; overflow: hidden; }
+      .panel.settling { transition: height .25s ease-out; }
+      .panel .results { flex: 1 1 auto; overscroll-behavior: contain; }
+      .panelTop { flex: none; touch-action: none; }
+      .panel.full .options { top: 46px; bottom: auto; }
       .sheetToggle { display: block; }
+      .sheetHandle { display: block; align-self: center; width: 96px; margin: -10px 0 -9px; padding: 10px 0 8px; border: 0; background: none; }
+      .sheetHandle::before { content: ''; display: block; width: 40px; height: 5px; margin: 0 auto; border-radius: 3px; background: #c3cec7; }
       .actions { grid-template-columns: repeat(3, 1fr); }
       .action { padding: 9px 4px; font-size: 13px; }
       .action.wide { grid-column: auto; }
@@ -129,21 +137,22 @@
       .toast { bottom: auto; top: 16px; width: max-content; }
       .leaflet-bottom { bottom: var(--sheet, 0px); }
     }
-    @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
+    @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } .panel.settling { transition: none; } }
   </style>
 </head>
 <body>
   <div id="app" v-cloak>
     <div id="map" ref="mapContainer"></div>
 
-    <section class="panel" ref="panel" :class="{ collapsed: collapsed }" aria-label="Search">
-      <div class="panelTop">
-        <div class="titleRow">
-          <h1>Ebird Data Viewer</h1>
-          <button class="iconButton sheetToggle" @click="toggleSheet" :aria-expanded="String(!collapsed)">{{ collapsed ? 'Show' : 'Hide' }}</button>
+    <section class="panel" ref="panel" :class="{ collapsed: sheet === 'collapsed' && !sheetMoving, full: sheet === 'full' && !sheetMoving, moving: sheetMoving }" aria-label="Search">
+      <div class="panelTop" ref="panelTop">
+        <button class="sheetHandle" @click="moveSheet(sheet === 'full' ? 'half' : 'full')" :aria-label="sheet === 'full' ? 'Shrink panel' : 'Expand panel to full screen'"></button>
+        <div class="titleRow" ref="titleRow">
+          <h1>{{ sheet === 'collapsed' && shownBird ? shownBird.comName : 'Ebird Data Viewer' }}</h1>
+          <button class="iconButton sheetToggle" @click="moveSheet(sheet === 'collapsed' ? 'half' : 'collapsed')" :aria-expanded="String(sheet !== 'collapsed')">{{ sheet === 'collapsed' ? 'Show' : 'Hide' }}</button>
         </div>
 
-        <div class="search">
+        <div class="collapsible search">
           <input type="text" v-model="searchQuery" placeholder="Search for a bird" aria-label="Search for a bird" autocomplete="off"
             role="combobox" aria-controls="birdOptions" :aria-expanded="String(showOptions)"
             :aria-activedescendant="showOptions && filteredList.length ? 'bird-' + activeOption : null"
@@ -188,7 +197,7 @@
         <p v-if="!mode" class="collapsible hint">Choose <b>Near me</b> or <b>Pick on map</b> to see recent sightings, or search for one bird.</p>
       </div>
 
-      <div v-if="listVisible" class="collapsible results">
+      <div v-if="listVisible" class="collapsible results" ref="results">
         <div class="resultsHead">
           <span>{{ listTitle }}</span>
           <button v-if="focusBird" class="iconButton" @click="clearFocus">Show all</button>
@@ -211,7 +220,7 @@
       </div>
     </section>
 
-    <div class="mapSwitch" ref="mapSwitch" @keydown.esc="mapMenuOpen = false">
+    <div v-show="sheet !== 'full'" class="mapSwitch" ref="mapSwitch" @keydown.esc="mapMenuOpen = false">
       <button @click="mapMenuOpen = !mapMenuOpen" :aria-expanded="String(mapMenuOpen)" aria-label="Change base map" title="Change base map">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.5 8.5 12 14l9.5-5.5z"/><path d="m2.5 12.5 9.5 5.5 9.5-5.5"/><path d="m2.5 16.5 9.5 5.5 9.5-5.5"/></svg>
       </button>
@@ -282,7 +291,8 @@
             migratorRun: null,
             loading: '',
             message: '',
-            collapsed: false,
+            sheet: 'half', // on phones: 'collapsed', 'half' or 'full'
+            sheetMoving: false,
             baseMaps: BASE_MAPS,
             baseMap: 'streets',
             mapMenuOpen: false,
@@ -318,6 +328,10 @@
         filteredList() {
           const query = this.searchQuery.trim().toLowerCase();
           return this.speciesArray.filter(item => item.comName.toLowerCase().includes(query));
+        },
+        // The one bird that the map is showing, if any
+        shownBird() {
+          return this.mode === 'species' ? this.species : this.focusBird;
         },
         seenNames() {
           return new Set(this.levisList.map(normalizeName));
@@ -425,6 +439,7 @@
           this.$el.style.setProperty('--sheet', `${this.$refs.panel.offsetHeight}px`);
         });
         this.sheetObserver.observe(this.$refs.panel);
+        this.listenForSwipes();
       },
       methods: {
         showBaseMap() {
@@ -585,6 +600,7 @@
         },
         async selectSpecies(item) {
           this.stopPicking();
+          this.showMap();
           this.reset();
           this.showOptions = false;
           if (document.activeElement) document.activeElement.blur();
@@ -618,7 +634,7 @@
               return;
             }
             const stillHere = focus && this.birds.find(bird => bird.speciesCode === focus.speciesCode);
-            if (stillHere) this.$nextTick(() => this.focusOn(stillHere));
+            if (stillHere) this.$nextTick(() => this.focusOn(stillHere, true));
             else this.drawSightings(data);
           });
         },
@@ -664,8 +680,12 @@
           this.message = empty ? 'No sightings match these sliders. Try a larger distance or more days.' : '';
         },
         // Shows every recent sighting of one bird from the list
-        focusOn(bird) {
+        focusOn(bird, keepPanel = false) {
           this.focusBird = bird;
+          if (this.isPhone() && !keepPanel) {
+            this.showMap();
+            this.fitCircle();
+          }
           if (this.mode === 'notable') {
             this.focusObservations = this.observations.filter(o => o.speciesCode === bird.speciesCode);
             this.drawSightings(this.focusObservations);
@@ -723,10 +743,10 @@
           }
           this.picking = true;
           this.message = 'Click the map where you want to search.';
-          if (this.isPhone()) this.collapsed = true;
+          if (this.isPhone()) this.sheet = 'collapsed';
         },
         stopPicking() {
-          if (this.picking) this.collapsed = false;
+          if (this.picking) this.sheet = 'half';
           this.picking = false;
         },
         mapClickHandler(event) {
@@ -745,15 +765,110 @@
         isPhone() {
           return window.matchMedia('(max-width: 700px)').matches;
         },
-        toggleSheet() {
-          this.collapsed = !this.collapsed;
+
+        // The panel is a sheet on phones: swipe it up to full screen, or down to uncover the map
+
+        listenForSwipes() {
+          const panel = this.$refs.panel;
+          let drag = null;
+          panel.addEventListener('touchstart', event => {
+            drag = null;
+            if (!this.isPhone() || event.touches.length > 1 || event.target.closest('input[type=range], .options')) return;
+            const touch = event.touches[0];
+            drag = { x: touch.clientX, y: touch.clientY, list: event.target.closest('.results'), active: false };
+          }, { passive: true });
+          panel.addEventListener('touchmove', event => {
+            if (!drag) return;
+            const touch = event.touches[0];
+            if (!drag.active) {
+              const dx = touch.clientX - drag.x;
+              const dy = touch.clientY - drag.y;
+              if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+              // The list scrolls as usual, unless the swipe can only mean the sheet
+              const forList = drag.list && (dy < 0 ? this.sheet === 'full' : drag.list.scrollTop > 0);
+              if (Math.abs(dx) > Math.abs(dy) || forList || !event.cancelable) {
+                drag = null;
+                return;
+              }
+              clearTimeout(this.sheetTimer);
+              panel.classList.remove('settling');
+              Object.assign(drag, { active: true, y: touch.clientY, height: panel.offsetHeight, moves: [] });
+              panel.style.height = `${drag.height}px`;
+              this.sheetMoving = true;
+            }
+            event.preventDefault();
+            const height = Math.max(this.collapsedHeight(), Math.min(this.$el.offsetHeight, drag.height + drag.y - touch.clientY));
+            panel.style.height = `${height}px`;
+            drag.moves.push({ y: touch.clientY, time: event.timeStamp });
+          }, { passive: false });
+          const end = event => {
+            if (!drag || !drag.active) return;
+            const last = drag.moves[drag.moves.length - 1];
+            const recent = drag.moves.find(move => last.time - move.time < 100);
+            const held = event.timeStamp - last.time > 100;
+            const speed = held || last.time === recent.time ? 0 : (recent.y - last.y) / (last.time - recent.time); // px per ms, up is positive
+            const moved = panel.offsetHeight - drag.height;
+            drag = null;
+            this.moveSheet(this.nextSheet(speed, moved));
+          };
+          panel.addEventListener('touchend', end);
+          panel.addEventListener('touchcancel', end);
+        },
+        collapsedHeight() {
+          return this.$refs.titleRow.offsetTop + this.$refs.titleRow.offsetHeight + 10;
+        },
+        // A swipe goes to the next size in its direction, and a tiny drag springs back
+        nextSheet(speed, moved) {
+          const flick = Math.abs(speed) > .4;
+          if (!flick && Math.abs(moved) < 70) return this.sheet;
+          const full = this.$el.offsetHeight;
+          const results = this.$refs.results;
+          const content = this.$refs.panelTop.offsetHeight + (results ? results.scrollHeight : 0);
+          const sizes = [
+            { sheet: 'collapsed', height: this.collapsedHeight() },
+            { sheet: 'half', height: Math.min(full * .6, content) },
+            { sheet: 'full', height: full }
+          ];
+          const height = this.$refs.panel.offsetHeight;
+          const slack = flick ? 0 : 70; // a slow drag may end a little past the size it is meant for
+          if ((flick ? speed : moved) > 0) return (sizes.find(size => size.height > height - slack) || sizes[2]).sheet;
+          return (sizes.reverse().find(size => size.height < height + slack) || sizes[2]).sheet;
+        },
+        async moveSheet(sheet) {
+          const panel = this.$refs.panel;
+          clearTimeout(this.sheetTimer);
+          const from = panel.offsetHeight;
+          panel.classList.remove('settling');
+          // Measure the new size first, then slide to it from the current one
+          this.sheet = sheet;
+          this.sheetMoving = false;
+          panel.style.height = '';
+          if (!this.isPhone()) return;
+          await this.$nextTick();
+          const to = panel.offsetHeight;
+          this.sheetMoving = true;
+          panel.style.height = `${from}px`;
+          await this.$nextTick();
+          panel.getBoundingClientRect(); // makes the browser start from this height
+          panel.classList.add('settling');
+          panel.style.height = `${to}px`;
+          this.sheetTimer = setTimeout(() => {
+            panel.classList.remove('settling');
+            panel.style.height = '';
+            this.sheetMoving = false;
+          }, 260);
+        },
+        // Gives the map the whole phone screen after a choice that shows something on it
+        showMap() {
+          if (this.isPhone()) this.moveSheet('collapsed');
         },
         // Fits the map into the part of the screen that the panel leaves free
         fit(bounds) {
           this.$nextTick(() => {
             const panel = this.$refs.panel;
+            const sheetHeight = this.sheet === 'collapsed' ? this.collapsedHeight() : Math.min(panel.offsetHeight, this.$el.offsetHeight * .6);
             this.map.fitBounds(bounds, this.isPhone()
-              ? { paddingTopLeft: [16, 16], paddingBottomRight: [16, panel.offsetHeight + 44], maxZoom: 14 }
+              ? { paddingTopLeft: [16, 16], paddingBottomRight: [16, sheetHeight + 44], maxZoom: 14 }
               : { paddingTopLeft: [panel.offsetWidth + 32, 24], paddingBottomRight: [24, 24], maxZoom: 14 });
           });
         },
@@ -823,6 +938,7 @@
           });
         },
         openHotspot(spot) {
+          this.showMap();
           const marker = this.hotspotMarkers[spot.locId];
           if (marker) marker.openPopup();
         },
