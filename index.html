@@ -68,6 +68,7 @@
     .action.on { background: var(--green); border-color: var(--green); color: #fff; }
     .action.wide { grid-column: 1 / -1; }
 
+    .sliders { display: grid; gap: 12px; }
     .slider { display: block; }
     .slider span { display: flex; justify-content: space-between; margin-bottom: 4px; color: var(--muted); }
     .slider b { color: var(--text); }
@@ -101,12 +102,17 @@
     .leaflet-popup-content a { color: var(--green); }
 
     @media (max-width: 700px) {
-      .panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 58%; border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom); }
+      .panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 60%; border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom); }
       .panelTop { padding: 10px 14px; gap: 9px; }
       .sheetToggle { display: block; }
       .actions { grid-template-columns: repeat(3, 1fr); }
       .action { padding: 9px 4px; font-size: 13px; }
       .action.wide { grid-column: auto; }
+      .sliders { grid-template-columns: 1fr 1fr; gap: 6px 16px; }
+      .slider:not(.wide) span { display: block; margin-bottom: 0; }
+      .slider:not(.wide) b { display: block; }
+      .slider.wide { grid-column: 1 / -1; }
+      .slider input { margin: 2px 0; }
       .panel.collapsed .collapsible { display: none; }
       .options { top: auto; bottom: 46px; }
       .toast { bottom: auto; top: 16px; width: max-content; }
@@ -151,14 +157,20 @@
           <button class="action wide" :class="{ on: mode === 'migrators' }" @click="topMigrators">Top migrators</button>
         </div>
 
-        <label v-if="center && hasDistance" class="collapsible slider">
-          <span>Search distance <b>{{ distanceLabel }}</b></span>
-          <input type="range" min="0" :max="distanceStops.length - 1" step="1" v-model.number="distanceIndex" :aria-valuetext="distanceLabel" @change="applyDistance">
-        </label>
-        <label v-if="timelineVisible" class="collapsible slider">
-          <span>Show sightings through <b>{{ timelineLabel }}</b></span>
-          <input type="range" min="0" max="30" v-model.number="timelineDay" :aria-valuetext="timelineLabel">
-        </label>
+        <div v-if="center && hasDistance" class="collapsible sliders">
+          <label class="slider">
+            <span>Search distance <b>{{ distanceLabel }}</b></span>
+            <input type="range" min="0" :max="distanceStops.length - 1" step="1" v-model.number="distanceIndex" :aria-valuetext="distanceLabel" @change="applyDistance">
+          </label>
+          <label class="slider">
+            <span>{{ mode === 'hotspots' ? 'Last visited' : 'Last seen' }} <b>{{ daysLabel }}</b></span>
+            <input type="range" min="1" max="30" step="1" v-model.number="days" :aria-valuetext="daysLabel" @change="applyDays">
+          </label>
+          <label v-if="timelineVisible" class="slider wide">
+            <span>Show sightings through <b>{{ timelineLabel }}</b></span>
+            <input type="range" min="0" max="30" v-model.number="timelineDay" :aria-valuetext="timelineLabel">
+          </label>
+        </div>
         <div v-if="legend.length" class="collapsible legend">
           <span v-for="item in legend" :key="item.label"><i :style="{ background: item.color }"></i>{{ item.label }}</span>
         </div>
@@ -228,6 +240,9 @@
             picking: false,
             areaDistanceIndex: AREA_STOPS.length - 1,
             speciesDistanceIndex: SPECIES_STOPS.length - 1,
+            areaDays: 10,
+            hotspotDays: 30,
+            speciesDays: 30,
             timelineDay: 30,
             species: null,
             focusBird: null,
@@ -250,6 +265,9 @@
         },
         timelineDay() {
           if (this.timelineVisible) this.drawSpecies();
+        },
+        speciesDays() {
+          if (this.mode === 'species') this.drawSpecies();
         },
         distanceIndex() {
           this.drawCircle();
@@ -286,6 +304,21 @@
           const miles = this.distanceStops[this.distanceIndex];
           return miles === Infinity ? 'Any distance' : `${miles} mi (${Math.round(this.distanceKm)} km)`;
         },
+        // How many days back to look. Each kind of search keeps its own setting.
+        days: {
+          get() { return this[this.daysSetting]; },
+          set(value) { this[this.daysSetting] = value; }
+        },
+        daysSetting() {
+          if (this.mode === 'species') return 'speciesDays';
+          return this.mode === 'hotspots' ? 'hotspotDays' : 'areaDays';
+        },
+        daysLabel() {
+          const span = this.days === 1 ? '1 day' : `${this.days} days`;
+          // The other slider can move a bird search's end date into the past
+          if (this.timelineVisible && this.timelineDay < 30) return `${span} before ${this.timelineLabel}`;
+          return `within ${span}`;
+        },
         timelineVisible() {
           return this.mode === 'species' && this.observations.length > 0;
         },
@@ -306,7 +339,7 @@
         listTitle() {
           if (this.mode === 'hotspots') return `${this.hotspots.length} hotspots`;
           if (this.mode === 'migrators') return 'Farthest north in the last 20 days';
-          return `${this.birds.length} species in the last 10 days`;
+          return `${this.birds.length} species in the last ${this.days === 1 ? 'day' : `${this.days} days`}`;
         },
         legend() {
           if (this.mode === 'species') {
@@ -465,6 +498,7 @@
           this.species = item;
           this.searchQuery = item.comName;
           this.speciesDistanceIndex = SPECIES_STOPS.length - 1;
+          this.speciesDays = 30;
           this.timelineDay = 30;
           if (await this.ensureCenter(true)) this.runSearch();
         },
@@ -473,20 +507,20 @@
           else if (this.mode === 'hotspots') this.searchHotspots();
           else this.searchArea();
         },
-        areaQuery(back) {
-          return `lat=${this.center.lat.toFixed(4)}&lng=${this.center.lng.toFixed(4)}&back=${back}&dist=${this.distanceKm.toFixed(1)}`;
+        areaQuery() {
+          return `lat=${this.center.lat.toFixed(4)}&lng=${this.center.lng.toFixed(4)}&back=${this.days}&dist=${this.distanceKm.toFixed(1)}`;
         },
         searchArea() {
           const notable = this.mode === 'notable' ? '/notable' : '';
           const focus = this.focusBird;
           this.drawCircle();
           this.fitCircle();
-          return this.load('Finding sightings...', () => this.ebird(`/data/obs/geo/recent${notable}?${this.areaQuery(10)}`), data => {
+          return this.load('Finding sightings...', () => this.ebird(`/data/obs/geo/recent${notable}?${this.areaQuery()}`), data => {
             this.observations = data;
             this.focusBird = null;
             if (!data.length) {
               this.markerGroup.clearLayers();
-              this.message = 'No recent sightings here. Try a larger distance.';
+              this.message = 'No recent sightings here. Try a larger distance or more days.';
               return;
             }
             const stillHere = focus && this.birds.find(bird => bird.speciesCode === focus.speciesCode);
@@ -507,10 +541,10 @@
         searchHotspots() {
           this.drawCircle();
           this.fitCircle();
-          return this.load('Finding hotspots...', () => this.ebird(`/ref/hotspot/geo?${this.areaQuery(30)}&fmt=json`), data => {
+          return this.load('Finding hotspots...', () => this.ebird(`/ref/hotspot/geo?${this.areaQuery()}&fmt=json`), data => {
             this.hotspots = data.sort((a, b) => (b.numSpeciesAllTime || 0) - (a.numSpeciesAllTime || 0));
             this.drawHotspots();
-            if (!data.length) this.message = 'No hotspots here. Try a larger distance.';
+            if (!data.length) this.message = 'No hotspots here. Try a larger distance or more days.';
           });
         },
         async applyDistance() {
@@ -521,11 +555,19 @@
             } else {
               this.fitCircle();
             }
-            const empty = this.observations.length && !this.markerGroup.getLayers().length;
-            this.message = empty ? 'No sightings within this distance and date. Try a larger distance.' : '';
+            this.warnIfFiltered();
           } else {
             this.runSearch();
           }
+        },
+        async applyDays() {
+          await this.$nextTick();
+          if (this.mode === 'species') this.warnIfFiltered();
+          else this.runSearch();
+        },
+        warnIfFiltered() {
+          const empty = this.observations.length && !this.markerGroup.getLayers().length;
+          this.message = empty ? 'No sightings match these sliders. Try a larger distance or more days.' : '';
         },
         // Shows every recent sighting of one bird from the list
         focusOn(bird) {
@@ -535,7 +577,7 @@
             this.drawSightings(this.focusObservations);
             return;
           }
-          this.load(`Finding ${bird.comName}...`, () => this.ebird(`/data/nearest/geo/recent/${bird.speciesCode}?${this.areaQuery(10)}`), data => {
+          this.load(`Finding ${bird.comName}...`, () => this.ebird(`/data/nearest/geo/recent/${bird.speciesCode}?${this.areaQuery()}`), data => {
             this.focusObservations = data;
             this.drawSightings(data);
           });
@@ -662,9 +704,11 @@
           const now = Date.now();
           const center = this.center && L.latLng(this.center);
           const limit = this.distanceKm * 1000;
+          const newest = 30 - this.timelineDay;
+          const oldest = this.speciesDays === 30 ? Infinity : newest + this.speciesDays;
           this.observations
             .map(o => ({ o, daysAgo: (now - parseDate(o.obsDt)) / DAY }))
-            .filter(({ o, daysAgo }) => (this.timelineDay === 30 || daysAgo >= 30 - this.timelineDay) && (limit === Infinity || center.distanceTo([o.lat, o.lng]) <= limit))
+            .filter(({ o, daysAgo }) => (this.timelineDay === 30 || daysAgo >= newest) && daysAgo <= oldest && (limit === Infinity || center.distanceTo([o.lat, o.lng]) <= limit))
             .sort((a, b) => b.daysAgo - a.daysAgo)
             .forEach(({ o, daysAgo }) => {
               const color = daysAgo <= 7.5 ? 'green' : daysAgo <= 15 ? 'limegreen' : daysAgo <= 22.5 ? 'orange' : 'red';
