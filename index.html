@@ -105,6 +105,9 @@
     .spinner { flex: none; width: 16px; height: 16px; border: 2px solid rgba(255, 255, 255, .35); border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
 
+    .groupHead { margin: 0; padding: 10px 8px 4px; font-size: 14px; color: var(--green); }
+    .groupNote { margin: 0; padding: 6px 8px 10px; font-size: 12px; line-height: 1.45; color: var(--muted); }
+
     .leaflet-popup-content-wrapper { border-radius: 12px; }
     .leaflet-popup-content { margin: 13px 15px; font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
     .leaflet-popup-content ul { margin: 6px 0 0; padding: 0; list-style: none; max-height: 190px; overflow-y: auto; }
@@ -209,9 +212,14 @@
           </button>
         </template>
         <template v-else-if="mode === 'migrators'">
-          <button v-for="bird in migrators" :key="bird.speciesCode" class="row" @click="openMigrator(bird)">
-            <span>{{ bird.comName }}</span><span class="count">{{ miles(bird.latDiff) }} mi north</span>
-          </button>
+          <section v-for="group in migratorGroups" :key="group.id">
+            <h2 class="groupHead">{{ group.label }}</h2>
+            <button v-for="bird in group.birds" :key="bird.speciesCode" class="row" @click="openMigrator(bird)">
+              <span>{{ bird.comName }}</span><span class="count">{{ bird.miles }} mi {{ group.id }}</span>
+            </button>
+            <p v-if="!group.birds.length" class="groupNote">No clear movement {{ group.id }} right now.</p>
+          </section>
+          <p class="groupNote">How far the middle of each bird's range moved, based on eBird reports from {{ migrators.places }} counties and regions around your search location.</p>
         </template>
         <template v-else>
           <button v-for="bird in birds" :key="bird.speciesCode" class="row" :class="{ on: focusBird && focusBird.speciesCode === bird.speciesCode }" @click="focusOn(bird)">
@@ -253,10 +261,55 @@
       { id: 'topo', label: 'Topographic', note: 'United States only' }
     ];
     const BASE_MAP_KEY = 'baseMap';
+    const LIMIT_MESSAGE = 'eBird limits how many searches this app can make each hour. Please wait a few minutes and try again.';
     const DAY = 24 * 3600 * 1000;
     const ALL_SPECIES_KEY = 'allSpecies';
     const ALL_SPECIES_MAX_AGE = 30 * DAY; // eBird updates its species list about once a year
     const MAX_OPTIONS = 50;
+
+    // Top migrators samples these counties: one busy birding county in each part of North America.
+    // Each is an eBird region code, then the latitude and longitude of its middle.
+    const MIGRATION_SITES = [
+      ['US-AK-020', 61.1, -149.4], ['US-AK-090', 64.9, -146.3], ['US-AK-110', 58.4, -134.1], ['US-HI-003', 21.5, -158], ['US-HI-001', 19.6, -155.4],
+      ['US-HI-009', 20.9, -156.6], ['US-WA-033', 47.4, -121.8], ['US-WA-063', 47.7, -117.4], ['US-WA-077', 46.6, -120.7], ['US-WA-073', 48.8, -121.9],
+      ['US-OR-051', 45.6, -122.4], ['US-OR-039', 43.9, -123], ['US-OR-017', 44, -120.9], ['US-OR-029', 42.5, -122.8], ['US-OR-025', 43, -119.1],
+      ['US-OR-059', 45.5, -118.7], ['US-CA-023', 40.7, -123.9], ['US-CA-089', 40.7, -122.2], ['US-CA-067', 38.4, -121.4], ['US-CA-085', 37.2, -121.7],
+      ['US-CA-019', 36.7, -119.6], ['US-CA-083', 34.3, -119.8], ['US-CA-029', 35.3, -118.9], ['US-CA-073', 33, -116.8], ['US-CA-065', 33.8, -116.1],
+      ['US-CA-027', 36.6, -117.2], ['US-NV-031', 40.6, -119.6], ['US-NV-003', 35.9, -115], ['US-NV-007', 41.1, -115.5], ['US-ID-001', 43.5, -116.2],
+      ['US-ID-055', 47.7, -116.7], ['US-ID-019', 43.3, -111.8], ['US-MT-063', 47.1, -114.1], ['US-MT-111', 46, -108.2], ['US-MT-013', 47.3, -111.3],
+      ['US-WY-039', 44, -110.6], ['US-WY-021', 41.3, -104.7], ['US-WY-025', 43, -106.8], ['US-UT-035', 40.7, -111.9], ['US-UT-053', 37.3, -113.5],
+      ['US-UT-005', 41.7, -111.8], ['US-CO-013', 40.1, -105.4], ['US-CO-077', 38.9, -108.2], ['US-CO-041', 38.8, -104.6], ['US-AZ-013', 33.3, -112.2],
+      ['US-AZ-019', 32, -111.9], ['US-AZ-005', 35.6, -112.1], ['US-NM-001', 35, -106.7], ['US-NM-013', 32.4, -106.8], ['US-NM-045', 36.5, -108.2],
+      ['US-ND-017', 46.9, -97.2], ['US-ND-015', 47, -100.5], ['US-SD-103', 44.1, -103], ['US-SD-099', 43.7, -96.8], ['US-NE-109', 40.8, -96.7],
+      ['US-NE-157', 41.9, -103.7], ['US-KS-173', 37.7, -97.5], ['US-KS-045', 38.9, -95.3], ['US-OK-143', 36.1, -96], ['US-OK-109', 35.6, -97.4],
+      ['US-TX-141', 31.7, -106.3], ['US-TX-453', 30.3, -97.8], ['US-TX-201', 29.8, -95.4], ['US-TX-061', 26.1, -97.5], ['US-TX-303', 33.6, -101.8],
+      ['US-TX-113', 32.8, -96.8], ['US-MN-053', 45, -93.5], ['US-MN-137', 47.6, -92.4], ['US-IA-153', 41.7, -93.6], ['US-IA-103', 41.6, -91.6],
+      ['US-MO-189', 38.6, -90.4], ['US-MO-077', 37.3, -93.3], ['US-AR-119', 34.8, -92.4], ['US-AR-007', 36.3, -94.2], ['US-LA-033', 30.5, -91.1],
+      ['US-LA-023', 29.8, -93.3], ['US-WI-025', 43.1, -89.4], ['US-WI-009', 44.5, -88], ['US-IL-031', 41.8, -87.9], ['US-IL-019', 40.1, -88.2],
+      ['US-MI-161', 42.3, -83.8], ['US-MI-103', 46.4, -87.6], ['US-IN-097', 39.8, -86.1], ['US-OH-049', 40, -83], ['US-OH-095', 41.6, -83.5],
+      ['US-KY-111', 38.2, -85.7], ['US-TN-157', 35.2, -90], ['US-TN-093', 36, -84], ['US-MS-047', 30.4, -89.1], ['US-AL-097', 30.7, -88.2],
+      ['US-AL-089', 34.7, -86.5], ['US-GA-121', 33.8, -84.5], ['US-GA-051', 32, -81.1], ['US-FL-086', 25.6, -80.5], ['US-FL-001', 29.7, -82.4],
+      ['US-FL-103', 27.9, -82.7], ['US-FL-033', 30.6, -87.3], ['US-SC-019', 32.9, -79.9], ['US-NC-183', 35.8, -78.6], ['US-NC-021', 35.6, -82.5],
+      ['US-VA-059', 38.8, -77.3], ['US-VA-810', 36.7, -76], ['US-PA-003', 40.4, -80], ['US-PA-029', 40, -75.7], ['US-NY-109', 42.4, -76.5],
+      ['US-NY-047', 40.7, -73.9], ['US-NY-031', 44.1, -73.8], ['US-MA-017', 42.4, -71.5], ['US-CT-009', 41.4, -72.9], ['US-VT-007', 44.4, -73.1],
+      ['US-ME-005', 43.9, -70.4], ['US-ME-019', 45.5, -68.6], ['CA-BC-GV', 49.2, -122.9], ['CA-BC-CP', 48.5, -123.5], ['CA-BC-CO', 49.9, -119.4],
+      ['CA-BC-FF', 53.9, -122.8], ['CA-AB-SI', 51, -114], ['CA-AB-EL', 53.5, -113.5], ['CA-AB-TW', 49.7, -112.8], ['CA-AB-NT', 55.2, -118.8],
+      ['CA-SK-EL', 52.1, -106.7], ['CA-SK-SI', 50.4, -104.6], ['CA-MB-EL', 49.9, -97.1], ['CA-YT-YT', 60.7, -135.1], ['CA-ON-TO', 43.7, -79.4],
+      ['CA-ON-OT', 45.4, -75.7], ['CA-ON-TB', 48.4, -89.2], ['CA-QC-MR', 45.5, -73.6], ['CA-QC-QU', 46.8, -71.2], ['CA-NS-HL', 44.6, -63.6],
+      ['CA-NB-WE', 46.1, -64.8], ['CA-NL-ON', 47.6, -52.7], ['MX-BCN', 31.9, -116.6], ['MX-BCS', 24.1, -110.3], ['MX-SON', 29.1, -111],
+      ['MX-CHH', 28.6, -106.1], ['MX-SIN', 23.2, -106.4], ['MX-NAY', 21.5, -105], ['MX-JAL', 20.7, -103.3], ['MX-DIF', 19.3, -99.1],
+      ['MX-OAX', 17.1, -96.7], ['MX-CHP', 16.7, -92.6], ['MX-VER', 19.5, -96.9], ['MX-YUC', 21, -89.6], ['MX-NLE', 25.7, -100.3],
+      ['MX-TAM', 23.7, -98]
+    ];
+    const MIGRATION_SITE_COUNT = 28; // four requests each, and eBird allows about 500 an hour
+    const MIGRATION_SITE_GAP_KM = 250; // spreads the sample out instead of crowding around one city
+    const MIGRATION_MAX_KM = 1500; // farther than this from every county means outside North America
+    const MIGRATION_WEEKS = 3; // how far apart the two weekends are
+    const MIGRATION_MIN_SIGHTINGS = 5; // in each weekend
+    const MIGRATION_MIN_MILES = 50; // about the size of a county
+    const MIGRATION_MIN_TREND = 2; // see migrationTrend
+    const MILES_PER_DEGREE = 69; // of latitude
+    const MIGRATION_KEY = 'migrators';
 
     const escapeHtml = text => String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
     // eBird sends "2026-01-31 14:05", or only the date when no time was recorded
@@ -293,7 +346,7 @@
             observations: [],
             focusObservations: [],
             hotspots: [],
-            migrators: [],
+            migrators: null, // { north, south, places, weekends }
             migratorRun: null,
             loading: '',
             message: '',
@@ -305,7 +358,7 @@
             allSpecies: [], // every species eBird knows, loaded when the search box is first used
             allSpeciesState: '', // '', 'loading', 'ready' or 'failed'
             levisList: ["European Starling", "House Finch", "Pacific Wren", "House Sparrow", "Red-tailed Hawk", "American Kestrel", "Eurasian Collared-Dove", "American Crow", "Northern Flicker", "Red-Breasted Nuthatch", "Lesser Goldfinch", "California Scrub-Jay", "Canada Goose", "Red-winged Blackbird", "Cedar Waxwing", "Black-billed Magpie", "California Quail", "Osprey", "Bullock's Oriole", "Western Tanager", "Killdeer", "Tree Swallow", "Black-headed Grosbeak", "American Robin", "Turkey Vulture", "American Dipper", "Brewer's Blackbird", "Bald Eagle", "Common Raven", "Bank Swallow", "Pygmy Nuthatch", "Steller's Jay", "Dark-eyed Junco", "Yellow-rumped Warbler", "Mountain Chickadee", "Black-throated Gray Warbler", "Cassin's Finch", "Hermit Warbler", "Mountain Bluebird", "Ash-throated Flycatcher", "Northern Harrier", "Violet-green Swallow", "Barn Swallow", "Song Sparrow", "Yellow Warbler", "Belted Kingfisher", "Spotted Sandpiper", "Mallard", "Yellow-headed Blackbird", "Ruddy Duck", "Marsh Wren", "Great Blue Heron", "American Coot", "White-throated Swift", "Rock Wren", "Bushtit", "Common Yellowthroat", "Mourning Dove", "House Wren", "Chipping Sparrow", "Western Kingbird", "American Goldfinch", "Western Wood-Peewee", "Western Meadowlark", "Gray Flycatcher", "American Three-toed Woodpecker", "Black-capped Chickadee", "Pinyon Jay", "White-crowned Sparrow", "Brown Pelican", "Chestnut-backed Chickadee", "Great Horned Owl", "Spotted Towhee", "Warbling Vireo", "Common Merganser", "Hairy Woodpecker", "White-breasted nuthatch", "Red Crossbill", "White-headed Woodpecker", "Townsend's Solitaire", "Varied Thrush", "Downy Woodpecker", "Hermit Thrush", "Pine Siskin", "Golden-crowned Sparrow", "Fox Sparrow", "Common Goldeneye", "Barrows Goldeneye", "Oak Titmouse", "Ruby-crowned Kinglet", "Bufflehead", "Wild Turkey", "Anna's Hummingbird", "Sandhill Crane", "Double-crested Cormorant", "Brown Creeper", "Pileated Woodpecker", "Golden-crowned Kinglet", "Sharp-shinned Hawk", "Northern Shoveler", "Golden Eagle", "Bewick's Wren", "Wood Duck", "Cackling Goose", "Rufous Hummingbird", "Savannah Sparrow", "Cinnamon Teal", "Green-winged Teal", "Least Sandpiper", "Lesser Scaup", "Tricolored Blackbird", "Common Murre", "American White Pelican", "Tufted Puffin", "Red-necked Phalarope", "Western Gull", "Lazuli Bunting", "Chukar", "Wilson's Warbler", "Wilson's Phalarope", "Eared Grebe", "Redhead", "Brown-headed Cowbird", "Swainson's Hawk", "Cliff Swallow", "Rock Pigeon", "Caspian Tern", "Green Heron", "Lewis's Woodpecker", "Clark's Nutcracker", "Black-necked Stilt", "Cooper's Hawk", "Northern Goshawk", "Canada Jay", "Surf Scoter", "Red-breasted Sapsucker", "Black-backed Woodpecker", "Evening Grosbeak", "American Pipit", "Greater White-fronted Goose", "Lincoln's Sparrow", "Townsend's Warbler", "American Wigeon", "Northern Pintail", "Black Turnstone", "Black Oystercatcher", "Snowy Plover", "Snow Goose", "Great Egret", "Snowy Egret", "Rough Legged Hawk", "Hooded Merganser", "Gadwall", "Say's Phoebe", "Ring-necked Duck", "Tundra Swan", "Pied-billed Grebe", "Canvasback", "American Bittern", "Lesser Yellowlegs", "Common Loon", "Pelagic Cormorant ", "Wandering Tattler", "Blue-winged Teal", "Semipalmated Plover", "Forster's Tern", "Nighthawk", "Willet", "Black Phoebe", "Loggerhead Shrike", "Bohemian Waxwing", "Common Wood-Pigeon", "White Wagtail", "European Goldfinch", "European Robin", "Eurasian Blackbird ", "Eurasian Jackdaw", "Rook", "Eurasian Oystercatcher ", "Common Eider", "Mute Swan", "Red-crested Pochard", "Great Cormorant ", "Eurasian Coot", "Graylag Goose", "Great Crested Grebe", "Black Kite", "Great Spotted Woodpecker", "Carrion Crow", "Eurasian Blackcap", "Long-tailed Tit", "Great Tit", "European Serin", "Coal Tit", "Common Chaffinch", "Eurasian Blue Tit", "White Stork", "Eurasian Magpie", "Red Kite", "Common Firecrest", "Short-toed Treecreeper", "Gray Heron", "Monk Parakeet", "Spotless Starling", "European Pied Flycatcher", "Eurasian Moorhen", "Crested Tit", "Black Redstart", "Little Swift", "Cetti's Warbler", "House Bunting", "White-throated Dipper", "Gray Wagtail", "Common Bulbul", "Fieldfare", "Eurasian Nutcracker", "Acorn Woodpecker", "Nashville Warbler", "Pacific-slope Flycatcher", "Olive-sided Flycatcher", "MacGillivray's Warbler", "Green-tailed Towhee", "Whimbrel", "Red-shouldered Hawk", "Marbled Godwit", "White-tailed Kite", "Snow Bunting", "Egyptian Goose", "Magnificent Frigatebird", "Tricolored Heron", "Hooded Oriole", "Black-crowned Night-Heron", "Blue-footed Booby", "Brown Booby", "Gila Woodpecker", "Barred Owl", "Cassin's Vireo", "American Avocet", "White-faced Ibis", "Long-billed Curlew", "Bobolink", "Ring-necked Pheasant", "Inca Dove", "Great-tailed Grackle", "Black Vulture", "Great Kiskadee", "Northern Mockingbird", "Yellow-breasted Chat", "Black-headed Gull", "Tufted Duck", "Redwing", "Red-breasted Goose", "Great White Pelican", "Rose-ringed Parakeet", "Yellow-bellied Sapsucker"],
-            // Oregon birds: listed first in the search, and compared by Top migrators
+            // Oregon birds: listed first in the search
             speciesArray: [{"speciesCode": "acowoo","comName": "Acorn Woodpecker"},{"speciesCode": "afcdov1","comName": "African Collared-Dove"},{"speciesCode": "aldfly","comName": "Alder Flycatcher"},{"speciesCode": "allhum","comName": "Allen's Hummingbird"},{"speciesCode": "ameavo","comName": "American Avocet"},{"speciesCode": "brnowl","comName": "American Barn Owl"},{"speciesCode": "amebit","comName": "American Bittern"},{"speciesCode": "ambduc","comName": "American Black Duck"},{"speciesCode": "y00475","comName": "American Coot"},{"speciesCode": "amecro","comName": "American Crow"},{"speciesCode": "amedip","comName": "American Dipper"},{"speciesCode": "grefla2","comName": "American Flamingo"},{"speciesCode": "amgplo","comName": "American Golden-Plover"},{"speciesCode": "amegfi","comName": "American Goldfinch"},{"speciesCode": "norgos","comName": "American Goshawk"},{"speciesCode": "amhgul1","comName": "American Herring Gull"},{"speciesCode": "amekes","comName": "American Kestrel"},{"speciesCode": "amepip","comName": "American Pipit"},{"speciesCode": "amered","comName": "American Redstart"},{"speciesCode": "amerob","comName": "American Robin"},{"speciesCode": "attwoo1","comName": "American Three-toed Woodpecker"},{"speciesCode": "amtspa","comName": "American Tree Sparrow"},{"speciesCode": "amwpel","comName": "American White Pelican"},{"speciesCode": "amewig","comName": "American Wigeon"},{"speciesCode": "ancmur","comName": "Ancient Murrelet"},{"speciesCode": "annhum","comName": "Anna's Hummingbird"},{"speciesCode": "antalb1","comName": "Antipodean Albatross"},{"speciesCode": "arcloo","comName": "Arctic Loon"},{"speciesCode": "arcter","comName": "Arctic Tern"},{"speciesCode": "astfly","comName": "Ash-throated Flycatcher"},{"speciesCode": "asspet","comName": "Ashy Storm-Petrel"},{"speciesCode": "baitea","comName": "Baikal Teal"},{"speciesCode": "baisan","comName": "Baird's Sandpiper"},{"speciesCode": "baleag","comName": "Bald Eagle"},{"speciesCode": "balori","comName": "Baltimore Oriole"},{"speciesCode": "batpig1","comName": "Band-tailed Pigeon"},{"speciesCode": "banswa","comName": "Bank Swallow"},{"speciesCode": "bahgoo","comName": "Bar-headed Goose"},{"speciesCode": "batgod","comName": "Bar-tailed Godwit"},{"speciesCode": "barswa","comName": "Barn Swallow"},{"speciesCode": "bargoo","comName": "Barnacle Goose"},{"speciesCode": "brdowl","comName": "Barred Owl"},{"speciesCode": "bargol","comName": "Barrow's Goldeneye"},{"speciesCode": "babwar","comName": "Bay-breasted Warbler"},{"speciesCode": "belvir","comName": "Bell's Vireo"},{"speciesCode": "belkin1","comName": "Belted Kingfisher"},{"speciesCode": "bewwre","comName": "Bewick's Wren"},{"speciesCode": "blkoys","comName": "Black Oystercatcher"},{"speciesCode": "blkpho","comName": "Black Phoebe"},{"speciesCode": "bkrfin","comName": "Black Rosy-Finch"},{"speciesCode": "blksco2","comName": "Black Scoter"},{"speciesCode": "blkski","comName": "Black Skimmer"},{"speciesCode": "bkspet","comName": "Black Storm-Petrel"},{"speciesCode": "blkswa","comName": "Black Swan"},{"speciesCode": "blkswi","comName": "Black Swift"},{"speciesCode": "blkter","comName": "Black Tern"},{"speciesCode": "blktur","comName": "Black Turnstone"},{"speciesCode": "blkvul","comName": "Black Vulture"},{"speciesCode": "bawwar","comName": "Black-and-white Warbler"},{"speciesCode": "bkbwoo","comName": "Black-backed Woodpecker"},{"speciesCode": "bkbplo","comName": "Black-bellied Plover"},{"speciesCode": "bbwduc","comName": "Black-bellied Whistling-Duck"},{"speciesCode": "bkbmag1","comName": "Black-billed Magpie"},{"speciesCode": "bkcchi","comName": "Black-capped Chickadee"},{"speciesCode": "bkchum","comName": "Black-chinned Hummingbird"},{"speciesCode": "bkcspa","comName": "Black-chinned Sparrow"},{"speciesCode": "bcnher","comName": "Black-crowned Night Heron"},{"speciesCode": "bkfalb","comName": "Black-footed Albatross"},{"speciesCode": "bkhgro","comName": "Black-headed Grosbeak"},{"speciesCode": "bkhgul","comName": "Black-headed Gull"},{"speciesCode": "bklkit","comName": "Black-legged Kittiwake"},{"speciesCode": "bknsti","comName": "Black-necked Stilt"},{"speciesCode": "btbwar","comName": "Black-throated Blue Warbler"},{"speciesCode": "btywar","comName": "Black-throated Gray Warbler"},{"speciesCode": "btnwar","comName": "Black-throated Green Warbler"},{"speciesCode": "bktspa","comName": "Black-throated Sparrow"},{"speciesCode": "bkvshe","comName": "Black-vented Shearwater"},{"speciesCode": "bkbwar","comName": "Blackburnian Warbler"},{"speciesCode": "bkpwar","comName": "Blackpoll Warbler"},{"speciesCode": "blugrb1","comName": "Blue Grosbeak"},{"speciesCode": "blujay","comName": "Blue Jay"},{"speciesCode": "bfoboo","comName": "Blue-footed Booby"},{"speciesCode": "buggna","comName": "Blue-gray Gnatcatcher"},{"speciesCode": "buhvir","comName": "Blue-headed Vireo"},{"speciesCode": "buwtea","comName": "Blue-winged Teal"},{"speciesCode": "buwwar","comName": "Blue-winged Warbler"},{"speciesCode": "boboli","comName": "Bobolink"},{"speciesCode": "bohwax","comName": "Bohemian Waxwing"},{"speciesCode": "bongul","comName": "Bonaparte's Gull"},{"speciesCode": "borowl","comName": "Boreal Owl"},{"speciesCode": "brambl","comName": "Brambling"},{"speciesCode": "bracor","comName": "Brandt's Cormorant"},{"speciesCode": "brant","comName": "Brant"},{"speciesCode": "brebla","comName": "Brewer's Blackbird"},{"speciesCode": "brespa","comName": "Brewer's Sparrow"},{"speciesCode": "brtcur","comName": "Bristle-thighed Curlew"},{"speciesCode": "brbhum","comName": "Broad-billed Hummingbird"},{"speciesCode": "brthum","comName": "Broad-tailed Hummingbird"},{"speciesCode": "brwhaw","comName": "Broad-winged Hawk"},{"speciesCode": "brnboo","comName": "Brown Booby"},{"speciesCode": "brncre","comName": "Brown Creeper"},{"speciesCode": "brnpel","comName": "Brown Pelican"},{"speciesCode": "brnthr","comName": "Brown Thrasher"},{"speciesCode": "bnhcow","comName": "Brown-headed Cowbird"},{"speciesCode": "budger","comName": "Budgerigar"},{"speciesCode": "bubsan","comName": "Buff-breasted Sandpiper"},{"speciesCode": "buffle","comName": "Bufflehead"},{"speciesCode": "bulshe","comName": "Buller's Shearwater"},{"speciesCode": "bulori","comName": "Bullock's Oriole"},{"speciesCode": "burowl","comName": "Burrowing Owl"},{"speciesCode": "bushti","comName": "Bushtit"},{"speciesCode": "cacgoo1","comName": "Cackling Goose"},{"speciesCode": "calcon","comName": "California Condor"},{"speciesCode": "calgul","comName": "California Gull"},{"speciesCode": "calqua","comName": "California Quail"},{"speciesCode": "cowscj1","comName": "California Scrub-Jay"},{"speciesCode": "calthr","comName": "California Thrasher"},{"speciesCode": "caltow","comName": "California Towhee"},{"speciesCode": "calhum","comName": "Calliope Hummingbird"},{"speciesCode": "cangoo","comName": "Canada Goose"},{"speciesCode": "gryjay","comName": "Canada Jay"},{"speciesCode": "canwar","comName": "Canada Warbler"},{"speciesCode": "canvas","comName": "Canvasback"},{"speciesCode": "canwre","comName": "Canyon Wren"},{"speciesCode": "camwar","comName": "Cape May Warbler"},{"speciesCode": "caster1","comName": "Caspian Tern"},{"speciesCode": "casauk","comName": "Cassin's Auklet"},{"speciesCode": "casfin","comName": "Cassin's Finch"},{"speciesCode": "caskin","comName": "Cassin's Kingbird"},{"speciesCode": "casspa","comName": "Cassin's Sparrow"},{"speciesCode": "casvir","comName": "Cassin's Vireo"},{"speciesCode": "cavswa","comName": "Cave Swallow"},{"speciesCode": "cedwax","comName": "Cedar Waxwing"},{"speciesCode": "chbchi","comName": "Chestnut-backed Chickadee"},{"speciesCode": "chclon","comName": "Chestnut-collared Longspur"},{"speciesCode": "chswar","comName": "Chestnut-sided Warbler"},{"speciesCode": "chiswi","comName": "Chimney Swift"},{"speciesCode": "chispa","comName": "Chipping Sparrow"},{"speciesCode": "chukar","comName": "Chukar"},{"speciesCode": "cintea","comName": "Cinnamon Teal"},{"speciesCode": "clagre","comName": "Clark's Grebe"},{"speciesCode": "clanut","comName": "Clark's Nutcracker"},{"speciesCode": "clcspa","comName": "Clay-colored Sparrow"},{"speciesCode": "cliswa","comName": "Cliff Swallow"},{"speciesCode": "cockat","comName": "Cockatiel"},{"speciesCode": "comcra","comName": "Common Crane"},{"speciesCode": "comeid","comName": "Common Eider"},{"speciesCode": "comgal1","comName": "Common Gallinule"},{"speciesCode": "comgol","comName": "Common Goldeneye"},{"speciesCode": "comgra","comName": "Common Grackle"},{"speciesCode": "cogdov","comName": "Common Ground Dove"},{"speciesCode": "comloo","comName": "Common Loon"},{"speciesCode": "commer","comName": "Common Merganser"},{"speciesCode": "commur","comName": "Common Murre"},{"speciesCode": "comnig","comName": "Common Nighthawk"},{"speciesCode": "compoo","comName": "Common Poorwill"},{"speciesCode": "comrav","comName": "Common Raven"},{"speciesCode": "blksco1","comName": "Common Scoter"},{"speciesCode": "comter","comName": "Common Tern"},{"speciesCode": "comyel","comName": "Common Yellowthroat"},{"speciesCode": "coopet","comName": "Cook's Petrel"},{"speciesCode": "coohaw","comName": "Cooper's Hawk"},{"speciesCode": "coshum","comName": "Costa's Hummingbird"},{"speciesCode": "y00678","comName": "Crested Caracara"},{"speciesCode": "cursan","comName": "Curlew Sandpiper"},{"speciesCode": "cubthr","comName": "Curve-billed Thrasher"},{"speciesCode": "daejun","comName": "Dark-eyed Junco"},{"speciesCode": "dickci","comName": "Dickcissel"},{"speciesCode": "doccor","comName": "Double-crested Cormorant"},{"speciesCode": "dowwoo","comName": "Downy Woodpecker"},{"speciesCode": "dunlin","comName": "Dunlin"},{"speciesCode": "dusfly","comName": "Dusky Flycatcher"},{"speciesCode": "dusgro","comName": "Dusky Grouse"},{"speciesCode": "dusthr2","comName": "Dusky Thrush"},{"speciesCode": "duswar","comName": "Dusky Warbler"},{"speciesCode": "ducfly","comName": "Dusky-capped Flycatcher"},{"speciesCode": "eargre","comName": "Eared Grebe"},{"speciesCode": "easblu","comName": "Eastern Bluebird"},{"speciesCode": "easkin","comName": "Eastern Kingbird"},{"speciesCode": "easpho","comName": "Eastern Phoebe"},{"speciesCode": "eastow","comName": "Eastern Towhee"},{"speciesCode": "easwpw1","comName": "Eastern Whip-poor-will"},{"speciesCode": "eawpew","comName": "Eastern Wood-Pewee"},{"speciesCode": "eaywag","comName": "Eastern Yellow Wagtail"},{"speciesCode": "egygoo","comName": "Egyptian Goose"},{"speciesCode": "eleter1","comName": "Elegant Tern"},{"speciesCode": "empgoo","comName": "Emperor Goose"},{"speciesCode": "eucdov","comName": "Eurasian Collared-Dove"},{"speciesCode": "eurdot","comName": "Eurasian Dotterel"},{"speciesCode": "skylar","comName": "Eurasian Skylark"},{"speciesCode": "eurwig","comName": "Eurasian Wigeon"},{"speciesCode": "eurgol","comName": "European Goldfinch"},{"speciesCode": "eursta","comName": "European Starling"},{"speciesCode": "evegro","comName": "Evening Grosbeak"},{"speciesCode": "falduc","comName": "Falcated Duck"},{"speciesCode": "ferhaw","comName": "Ferruginous Hawk"},{"speciesCode": "fiespa","comName": "Field Sparrow"},{"speciesCode": "flaowl","comName": "Flammulated Owl"},{"speciesCode": "flfshe","comName": "Flesh-footed Shearwater"},{"speciesCode": "ftspet","comName": "Fork-tailed Storm-Petrel"},{"speciesCode": "forter","comName": "Forster's Tern"},{"speciesCode": "foxspa","comName": "Fox Sparrow"},{"speciesCode": "fragul","comName": "Franklin's Gull"},{"speciesCode": "fuwduc","comName": "Fulvous Whistling-Duck"},{"speciesCode": "gadwal","comName": "Gadwall"},{"speciesCode": "gamqua","comName": "Gambel's Quail"},{"speciesCode": "gargan","comName": "Garganey"},{"speciesCode": "glagul","comName": "Glaucous Gull"},{"speciesCode": "glwgul","comName": "Glaucous-winged Gull"},{"speciesCode": "gloibi","comName": "Glossy Ibis"},{"speciesCode": "goleag","comName": "Golden Eagle"},{"speciesCode": "golphe","comName": "Golden Pheasant"},{"speciesCode": "gockin","comName": "Golden-crowned Kinglet"},{"speciesCode": "gocspa","comName": "Golden-crowned Sparrow"},{"speciesCode": "gowwar","comName": "Golden-winged Warbler"},{"speciesCode": "graspa","comName": "Grasshopper Sparrow"},{"speciesCode": "grycat","comName": "Gray Catbird"},{"speciesCode": "gryfly","comName": "Gray Flycatcher"},{"speciesCode": "grepar","comName": "Gray Parrot"},{"speciesCode": "grypar","comName": "Gray Partridge"},{"speciesCode": "gycthr","comName": "Gray-cheeked Thrush"},{"speciesCode": "gcrfin","comName": "Gray-crowned Rosy-Finch"},{"speciesCode": "gragoo","comName": "Graylag Goose"},{"speciesCode": "grbher3","comName": "Great Blue Heron"},{"speciesCode": "grcfly","comName": "Great Crested Flycatcher"},{"speciesCode": "greegr","comName": "Great Egret"},{"speciesCode": "grgowl","comName": "Great Gray Owl"},{"speciesCode": "grhowl","comName": "Great Horned Owl"},{"speciesCode": "grekno","comName": "Great Knot"},{"speciesCode": "greshe","comName": "Great Shearwater"},{"speciesCode": "grtgra","comName": "Great-tailed Grackle"},{"speciesCode": "greroa","comName": "Greater Roadrunner"},{"speciesCode": "saggro","comName": "Greater Sage-Grouse"},{"speciesCode": "gresca","comName": "Greater Scaup"},{"speciesCode": "gwfgoo","comName": "Greater White-fronted Goose"},{"speciesCode": "greyel","comName": "Greater Yellowlegs"},{"speciesCode": "grnher","comName": "Green Heron"},{"speciesCode": "rinphe2","comName": "Green Pheasant"},{"speciesCode": "gnttow","comName": "Green-tailed Towhee"},{"speciesCode": "gnwtea","comName": "Green-winged Teal"},{"speciesCode": "xanmur1","comName": "Guadalupe Murrelet"},{"speciesCode": "gyrfal","comName": "Gyrfalcon"},{"speciesCode": "haiwoo","comName": "Hairy Woodpecker"},{"speciesCode": "hamfly","comName": "Hammond's Flycatcher"},{"speciesCode": "harduc","comName": "Harlequin Duck"},{"speciesCode": "hrshaw","comName": "Harris's Hawk"},{"speciesCode": "harspa","comName": "Harris's Sparrow"},{"speciesCode": "hawpet1","comName": "Hawaiian Petrel"},{"speciesCode": "heegul","comName": "Heermann's Gull"},{"speciesCode": "helgui","comName": "Helmeted Guineafowl"},{"speciesCode": "herthr","comName": "Hermit Thrush"},{"speciesCode": "herwar","comName": "Hermit Warbler"},{"speciesCode": "hoomer","comName": "Hooded Merganser"},{"speciesCode": "hooori","comName": "Hooded Oriole"},{"speciesCode": "hoowar","comName": "Hooded Warbler"},{"speciesCode": "horgre","comName": "Horned Grebe"},{"speciesCode": "horlar","comName": "Horned Lark"},{"speciesCode": "horpuf","comName": "Horned Puffin"},{"speciesCode": "houfin","comName": "House Finch"},{"speciesCode": "houspa","comName": "House Sparrow"},{"speciesCode": "hudgod","comName": "Hudsonian Godwit"},{"speciesCode": "whimbr3","comName": "Hudsonian Whimbrel"},{"speciesCode": "hutvir","comName": "Hutton's Vireo"},{"speciesCode": "y00478","comName": "Iceland Gull"},{"speciesCode": "compea","comName": "Indian Peafowl"},{"speciesCode": "indbun","comName": "Indigo Bunting"},{"speciesCode": "jacsni","comName": "Jack Snipe"},{"speciesCode": "jufpet","comName": "Juan Fernandez Petrel"},{"speciesCode": "juntit1","comName": "Juniper Titmouse"},{"speciesCode": "kenwar","comName": "Kentucky Warbler"},{"speciesCode": "killde","comName": "Killdeer"},{"speciesCode": "kineid","comName": "King Eider"},{"speciesCode": "lanfal1","comName": "Lanner Falcon"},{"speciesCode": "laplon","comName": "Lapland Longspur"},{"speciesCode": "larbun","comName": "Lark Bunting"},{"speciesCode": "larspa","comName": "Lark Sparrow"},{"speciesCode": "laugul","comName": "Laughing Gull"},{"speciesCode": "lawgol","comName": "Lawrence's Goldfinch"},{"speciesCode": "layalb","comName": "Laysan Albatross"},{"speciesCode": "lazbun","comName": "Lazuli Bunting"},{"speciesCode": "lecspa","comName": "LeConte's Sparrow"},{"speciesCode": "lcspet","comName": "Leach's Storm-Petrel"},{"speciesCode": "leabit","comName": "Least Bittern"},{"speciesCode": "leafly","comName": "Least Flycatcher"},{"speciesCode": "leasan","comName": "Least Sandpiper"},{"speciesCode": "leater1","comName": "Least Tern"},{"speciesCode": "lbbgul","comName": "Lesser Black-backed Gull"},{"speciesCode": "lesgol","comName": "Lesser Goldfinch"},{"speciesCode": "lesnig","comName": "Lesser Nighthawk"},{"speciesCode": "lessca","comName": "Lesser Scaup"},{"speciesCode": "lesyel","comName": "Lesser Yellowlegs"},{"speciesCode": "lewwoo","comName": "Lewis's Woodpecker"},{"speciesCode": "linspa","comName": "Lincoln's Sparrow"},{"speciesCode": "libher","comName": "Little Blue Heron"},{"speciesCode": "litbun","comName": "Little Bunting"},{"speciesCode": "litgul","comName": "Little Gull"},{"speciesCode": "litsti","comName": "Little Stint"},{"speciesCode": "logshr","comName": "Loggerhead Shrike"},{"speciesCode": "lobcur","comName": "Long-billed Curlew"},{"speciesCode": "lobdow","comName": "Long-billed Dowitcher"},{"speciesCode": "lobmur","comName": "Long-billed Murrelet"},{"speciesCode": "loeowl","comName": "Long-eared Owl"},{"speciesCode": "lotduc","comName": "Long-tailed Duck"},{"speciesCode": "lotjae","comName": "Long-tailed Jaeger"},{"speciesCode": "lotsti","comName": "Long-toed Stint"},{"speciesCode": "louwat","comName": "Louisiana Waterthrush"},{"speciesCode": "lucwar","comName": "Lucy's Warbler"},{"speciesCode": "macwar","comName": "MacGillivray's Warbler"},{"speciesCode": "magfri","comName": "Magnificent Frigatebird"},{"speciesCode": "magwar","comName": "Magnolia Warbler"},{"speciesCode": "mallar3","comName": "Mallard"},{"speciesCode": "manduc","comName": "Mandarin Duck"},{"speciesCode": "manshe","comName": "Manx Shearwater"},{"speciesCode": "margod","comName": "Marbled Godwit"},{"speciesCode": "marmur","comName": "Marbled Murrelet"},{"speciesCode": "mckbun","comName": "McKay's Bunting"},{"speciesCode": "merlin","comName": "Merlin"},{"speciesCode": "monpar","comName": "Monk Parakeet"},{"speciesCode": "motpet","comName": "Mottled Petrel"},{"speciesCode": "moublu","comName": "Mountain Bluebird"},{"speciesCode": "mouchi","comName": "Mountain Chickadee"},{"speciesCode": "mouplo","comName": "Mountain Plover"},{"speciesCode": "mouqua","comName": "Mountain Quail"},{"speciesCode": "moudov","comName": "Mourning Dove"},{"speciesCode": "mouwar","comName": "Mourning Warbler"},{"speciesCode": "murpet","comName": "Murphy's Petrel"},{"speciesCode": "musduc","comName": "Muscovy Duck"},{"speciesCode": "mutswa","comName": "Mute Swan"},{"speciesCode": "naswar","comName": "Nashville Warbler"},{"speciesCode": "nazboo1","comName": "Nazca Booby"},{"speciesCode": "norbob","comName": "Northern Bobwhite"},{"speciesCode": "norfli","comName": "Northern Flicker"},{"speciesCode": "norful","comName": "Northern Fulmar"},{"speciesCode": "norhar2","comName": "Northern Harrier"},{"speciesCode": "nohowl","comName": "Northern Hawk Owl"},{"speciesCode": "houwre","comName": "Northern House Wren"},{"speciesCode": "normoc","comName": "Northern Mockingbird"},{"speciesCode": "norpar","comName": "Northern Parula"},{"speciesCode": "norpin","comName": "Northern Pintail"},{"speciesCode": "nopowl","comName": "Northern Pygmy-Owl"},{"speciesCode": "orabis1","comName": "Northern Red Bishop"},{"speciesCode": "nrwswa","comName": "Northern Rough-winged Swallow"},{"speciesCode": "nswowl","comName": "Northern Saw-whet Owl"},{"speciesCode": "norsho","comName": "Northern Shoveler"},{"speciesCode": "norshr4","comName": "Northern Shrike"},{"speciesCode": "norwat","comName": "Northern Waterthrush"},{"speciesCode": "norwhe","comName": "Northern Wheatear"},{"speciesCode": "yelwar1","comName": "Northern Yellow Warbler"},{"speciesCode": "nutwoo","comName": "Nuttall's Woodpecker"},{"speciesCode": "oaktit","comName": "Oak Titmouse"},{"speciesCode": "olsfly","comName": "Olive-sided Flycatcher"},{"speciesCode": "orcwar","comName": "Orange-crowned Warbler"},{"speciesCode": "orcori","comName": "Orchard Oriole"},{"speciesCode": "origre","comName": "Oriental Greenfinch"},{"speciesCode": "osprey","comName": "Osprey"},{"speciesCode": "ovenbi1","comName": "Ovenbird"},{"speciesCode": "pagplo","comName": "Pacific Golden-Plover"},{"speciesCode": "pacloo","comName": "Pacific Loon"},{"speciesCode": "pacwre1","comName": "Pacific Wren"},{"speciesCode": "paibun","comName": "Painted Bunting"},{"speciesCode": "paired","comName": "Painted Whitestart"},{"speciesCode": "palwar","comName": "Palm Warbler"},{"speciesCode": "parauk","comName": "Parakeet Auklet"},{"speciesCode": "parjae","comName": "Parasitic Jaeger"},{"speciesCode": "pecsan","comName": "Pectoral Sandpiper"},{"speciesCode": "pelcor","comName": "Pelagic Cormorant"},{"speciesCode": "perfal","comName": "Peregrine Falcon"},{"speciesCode": "phaino","comName": "Phainopepla"},{"speciesCode": "phivir","comName": "Philadelphia Vireo"},{"speciesCode": "pibgre","comName": "Pied-billed Grebe"},{"speciesCode": "piggui","comName": "Pigeon Guillemot"},{"speciesCode": "pilwoo","comName": "Pileated Woodpecker"},{"speciesCode": "pingro","comName": "Pine Grosbeak"},{"speciesCode": "pinsis","comName": "Pine Siskin"},{"speciesCode": "pinwar","comName": "Pine Warbler"},{"speciesCode": "pifshe","comName": "Pink-footed Shearwater"},{"speciesCode": "pinjay","comName": "Pinyon Jay"},{"speciesCode": "pipplo","comName": "Piping Plover"},{"speciesCode": "plsvir","comName": "Plumbeous Vireo"},{"speciesCode": "pomjae","comName": "Pomarine Jaeger"},{"speciesCode": "prafal","comName": "Prairie Falcon"},{"speciesCode": "prawar","comName": "Prairie Warbler"},{"speciesCode": "willet3","comName": "Prairie Willet"},{"speciesCode": "prowar","comName": "Prothonotary Warbler"},{"speciesCode": "purfin","comName": "Purple Finch"},{"speciesCode": "purmar","comName": "Purple Martin"},{"speciesCode": "redcro","comName": "Red Crossbill"},{"speciesCode": "redjun","comName": "Red Junglefowl"},{"speciesCode": "redkno","comName": "Red Knot"},{"speciesCode": "redpha1","comName": "Red Phalarope"},{"speciesCode": "rebwoo","comName": "Red-bellied Woodpecker"},{"speciesCode": "rebtro","comName": "Red-billed Tropicbird"},{"speciesCode": "rebgoo1","comName": "Red-breasted Goose"},{"speciesCode": "rebmer","comName": "Red-breasted Merganser"},{"speciesCode": "rebnut","comName": "Red-breasted Nuthatch"},{"speciesCode": "rebsap","comName": "Red-breasted Sapsucker"},{"speciesCode": "reevir1","comName": "Red-eyed Vireo"},{"speciesCode": "refblu1","comName": "Red-flanked Bluetail"},{"speciesCode": "refboo","comName": "Red-footed Booby"},{"speciesCode": "rehwoo","comName": "Red-headed Woodpecker"},{"speciesCode": "relkit","comName": "Red-legged Kittiwake"},{"speciesCode": "relpar1","comName": "Red-legged Partridge"},{"speciesCode": "rensap","comName": "Red-naped Sapsucker"},{"speciesCode": "rengre","comName": "Red-necked Grebe"},{"speciesCode": "renpha","comName": "Red-necked Phalarope"},{"speciesCode": "rensti","comName": "Red-necked Stint"},{"speciesCode": "reshaw","comName": "Red-shouldered Hawk"},{"speciesCode": "rethaw","comName": "Red-tailed Hawk"},{"speciesCode": "retloo","comName": "Red-throated Loon"},{"speciesCode": "retpip","comName": "Red-throated Pipit"},{"speciesCode": "rewbla","comName": "Red-winged Blackbird"},{"speciesCode": "redhea","comName": "Redhead"},{"speciesCode": "redpol1","comName": "Redpoll"},{"speciesCode": "reephe1","comName": "Reeves's Pheasant"},{"speciesCode": "rhiauk","comName": "Rhinoceros Auklet"},{"speciesCode": "ribgul","comName": "Ring-billed Gull"},{"speciesCode": "rinduc","comName": "Ring-necked Duck"},{"speciesCode": "rinphe1","comName": "Ring-necked Pheasant"},{"speciesCode": "rintea1","comName": "Ringed Teal"},{"speciesCode": "rocpig","comName": "Rock Pigeon"},{"speciesCode": "rocsan","comName": "Rock Sandpiper"},{"speciesCode": "rocwre","comName": "Rock Wren"},{"speciesCode": "robgro","comName": "Rose-breasted Grosbeak"},{"speciesCode": "rosgoo","comName": "Ross's Goose"},{"speciesCode": "rosgul","comName": "Ross's Gull"},{"speciesCode": "peflov","comName": "Rosy-faced Lovebird"},{"speciesCode": "rolhaw","comName": "Rough-legged Hawk"},{"speciesCode": "ruckin","comName": "Ruby-crowned Kinglet"},{"speciesCode": "rthhum","comName": "Ruby-throated Hummingbird"},{"speciesCode": "rudduc","comName": "Ruddy Duck"},{"speciesCode": "rudshe","comName": "Ruddy Shelduck"},{"speciesCode": "rudtur","comName": "Ruddy Turnstone"},{"speciesCode": "ruff","comName": "Ruff"},{"speciesCode": "rufgro","comName": "Ruffed Grouse"},{"speciesCode": "rufhum","comName": "Rufous Hummingbird"},{"speciesCode": "rusbun","comName": "Rustic Bunting"},{"speciesCode": "rusbla","comName": "Rusty Blackbird"},{"speciesCode": "sabgul","comName": "Sabine's Gull"},{"speciesCode": "sagthr","comName": "Sage Thrasher"},{"speciesCode": "sagspa1","comName": "Sagebrush Sparrow"},{"speciesCode": "sander","comName": "Sanderling"},{"speciesCode": "sancra","comName": "Sandhill Crane"},{"speciesCode": "savspa","comName": "Savannah Sparrow"},{"speciesCode": "saypho","comName": "Say's Phoebe"},{"speciesCode": "nutman","comName": "Scaly-breasted Munia"},{"speciesCode": "scatan","comName": "Scarlet Tanager"},{"speciesCode": "sctfly","comName": "Scissor-tailed Flycatcher"},{"speciesCode": "scoori","comName": "Scott's Oriole"},{"speciesCode": "xanmur2","comName": "Scripps's Murrelet"},{"speciesCode": "sedwre1","comName": "Sedge Wren"},{"speciesCode": "semplo","comName": "Semipalmated Plover"},{"speciesCode": "semsan","comName": "Semipalmated Sandpiper"},{"speciesCode": "shshaw","comName": "Sharp-shinned Hawk"},{"speciesCode": "shtgro","comName": "Sharp-tailed Grouse"},{"speciesCode": "shtsan","comName": "Sharp-tailed Sandpiper"},{"speciesCode": "shbdow","comName": "Short-billed Dowitcher"},{"speciesCode": "mewgul2","comName": "Short-billed Gull"},{"speciesCode": "sheowl","comName": "Short-eared Owl"},{"speciesCode": "shtalb","comName": "Short-tailed Albatross"},{"speciesCode": "shtshe","comName": "Short-tailed Shearwater"},{"speciesCode": "lessap2","comName": "Siberian Sand-Plover"},{"speciesCode": "slbgul","comName": "Slaty-backed Gull"},{"speciesCode": "smew","comName": "Smew"},{"speciesCode": "smilon","comName": "Smith's Longspur"},{"speciesCode": "snobun","comName": "Snow Bunting"},{"speciesCode": "snogoo","comName": "Snow Goose"},{"speciesCode": "snoegr","comName": "Snowy Egret"},{"speciesCode": "snoowl1","comName": "Snowy Owl"},{"speciesCode": "snoplo5","comName": "Snowy Plover"},{"speciesCode": "solsan","comName": "Solitary Sandpiper"},{"speciesCode": "sonspa","comName": "Song Sparrow"},{"speciesCode": "soogro1","comName": "Sooty Grouse"},{"speciesCode": "sooshe","comName": "Sooty Shearwater"},{"speciesCode": "sora","comName": "Sora"},{"speciesCode": "sopsku1","comName": "South Polar Skua"},{"speciesCode": "spoowl","comName": "Spotted Owl"},{"speciesCode": "spored","comName": "Spotted Redshank"},{"speciesCode": "sposan","comName": "Spotted Sandpiper"},{"speciesCode": "spotow","comName": "Spotted Towhee"},{"speciesCode": "sprpip","comName": "Sprague's Pipit"},{"speciesCode": "sprgro","comName": "Spruce Grouse"},{"speciesCode": "stepet","comName": "Stejneger's Petrel"},{"speciesCode": "steeid","comName": "Steller's Eider"},{"speciesCode": "stejay","comName": "Steller's Jay"},{"speciesCode": "stisan","comName": "Stilt Sandpiper"},{"speciesCode": "stbori","comName": "Streak-backed Oriole"},{"speciesCode": "strshe","comName": "Streaked Shearwater"},{"speciesCode": "sumtan","comName": "Summer Tanager"},{"speciesCode": "sursco","comName": "Surf Scoter"},{"speciesCode": "surfbi","comName": "Surfbird"},{"speciesCode": "swahaw","comName": "Swainson's Hawk"},{"speciesCode": "swathr","comName": "Swainson's Thrush"},{"speciesCode": "swaspa","comName": "Swamp Sparrow"},{"speciesCode": "swagoo1","comName": "Swan Goose"},{"speciesCode": "tenwar","comName": "Tennessee Warbler"},{"speciesCode": "mcclon","comName": "Thick-billed Longspur"},{"speciesCode": "thbmur","comName": "Thick-billed Murre"},{"speciesCode": "towsol","comName": "Townsend's Solitaire"},{"speciesCode": "towwar","comName": "Townsend's Warbler"},{"speciesCode": "treswa","comName": "Tree Swallow"},{"speciesCode": "tribla","comName": "Tricolored Blackbird"},{"speciesCode": "triher","comName": "Tricolored Heron"},{"speciesCode": "trokin","comName": "Tropical Kingbird"},{"speciesCode": "truswa","comName": "Trumpeter Swan"},{"speciesCode": "tufduc","comName": "Tufted Duck"},{"speciesCode": "tufpuf","comName": "Tufted Puffin"},{"speciesCode": "tunbeg1","comName": "Tundra Bean-Goose"},{"speciesCode": "tunswa","comName": "Tundra Swan"},{"speciesCode": "turvul","comName": "Turkey Vulture"},{"speciesCode": "uplsan","comName": "Upland Sandpiper"},{"speciesCode": "varthr","comName": "Varied Thrush"},{"speciesCode": "vauswi","comName": "Vaux's Swift"},{"speciesCode": "veery","comName": "Veery"},{"speciesCode": "verfly","comName": "Vermilion Flycatcher"},{"speciesCode": "vesspa","comName": "Vesper Sparrow"},{"speciesCode": "vigswa","comName": "Violet-green Swallow"},{"speciesCode": "virrai","comName": "Virginia Rail"},{"speciesCode": "virwar","comName": "Virginia's Warbler"},{"speciesCode": "wantat1","comName": "Wandering Tattler"},{"speciesCode": "wetshe","comName": "Wedge-tailed Shearwater"},{"speciesCode": "wesblu","comName": "Western Bluebird"},{"speciesCode": "categr1","comName": "Western Cattle-Egret"},{"speciesCode": "wesfly","comName": "Western Flycatcher"},{"speciesCode": "wesgre","comName": "Western Grebe"},{"speciesCode": "wesgul","comName": "Western Gull"},{"speciesCode": "weskin","comName": "Western Kingbird"},{"speciesCode": "marwre1","comName": "Western Marsh Wren"},{"speciesCode": "wesmea","comName": "Western Meadowlark"},{"speciesCode": "wessan","comName": "Western Sandpiper"},{"speciesCode": "wesowl1","comName": "Western Screech-Owl"},{"speciesCode": "westan","comName": "Western Tanager"},{"speciesCode": "wewvir2","comName": "Western Warbling Vireo"},{"speciesCode": "wewpew","comName": "Western Wood-Pewee"},{"speciesCode": "whiibi","comName": "White Ibis"},{"speciesCode": "whiwag","comName": "White Wagtail"},{"speciesCode": "whbnut","comName": "White-breasted Nuthatch"},{"speciesCode": "whcalb1","comName": "White-capped Albatross"},{"speciesCode": "whcspa","comName": "White-crowned Sparrow"},{"speciesCode": "whevir","comName": "White-eyed Vireo"},{"speciesCode": "whfibi","comName": "White-faced Ibis"},{"speciesCode": "whhwoo","comName": "White-headed Woodpecker"},{"speciesCode": "whrsan","comName": "White-rumped Sandpiper"},{"speciesCode": "whtkit","comName": "White-tailed Kite"},{"speciesCode": "whtpta1","comName": "White-tailed Ptarmigan"},{"speciesCode": "whtspa","comName": "White-throated Sparrow"},{"speciesCode": "whtswi","comName": "White-throated Swift"},{"speciesCode": "whwcro","comName": "White-winged Crossbill"},{"speciesCode": "whwdov","comName": "White-winged Dove"},{"speciesCode": "whwsco2","comName": "White-winged Scoter"},{"speciesCode": "whoswa","comName": "Whooper Swan"},{"speciesCode": "wiltur","comName": "Wild Turkey"},{"speciesCode": "wilsap","comName": "Williamson's Sapsucker"},{"speciesCode": "wilfly","comName": "Willow Flycatcher"},{"speciesCode": "wilpha","comName": "Wilson's Phalarope"},{"speciesCode": "wilplo","comName": "Wilson's Plover"},{"speciesCode": "wilsni1","comName": "Wilson's Snipe"},{"speciesCode": "wispet","comName": "Wilson's Storm-Petrel"},{"speciesCode": "wlswar","comName": "Wilson's Warbler"},{"speciesCode": "winwre3","comName": "Winter Wren"},{"speciesCode": "wooduc","comName": "Wood Duck"},{"speciesCode": "woosan","comName": "Wood Sandpiper"},{"speciesCode": "woothr","comName": "Wood Thrush"},{"speciesCode": "wooscj2","comName": "Woodhouse's Scrub-Jay"},{"speciesCode": "woewar1","comName": "Worm-eating Warbler"},{"speciesCode": "wrenti","comName": "Wrentit"},{"speciesCode": "yelrai","comName": "Yellow Rail"},{"speciesCode": "yebfly","comName": "Yellow-bellied Flycatcher"},{"speciesCode": "yebsap","comName": "Yellow-bellied Sapsucker"},{"speciesCode": "yebcuc","comName": "Yellow-billed Cuckoo"},{"speciesCode": "yebloo","comName": "Yellow-billed Loon"},{"speciesCode": "yebcha","comName": "Yellow-breasted Chat"},{"speciesCode": "yeccoc1","comName": "Yellow-crested Cockatoo"},{"speciesCode": "yehbla","comName": "Yellow-headed Blackbird"},{"speciesCode": "yerwar","comName": "Yellow-rumped Warbler"},{"speciesCode": "yetvir","comName": "Yellow-throated Vireo"},{"speciesCode": "yetwar","comName": "Yellow-throated Warbler"},{"speciesCode": "zebfin2","comName": "Zebra Finch"},{"speciesCode": "zothaw","comName": "Zone-tailed Hawk"}]
         };
       },
@@ -420,13 +473,19 @@
         },
         listVisible() {
           if (this.mode === 'hotspots') return this.hotspots.length > 0;
-          if (this.mode === 'migrators') return this.migrators.length > 0;
+          if (this.mode === 'migrators') return Boolean(this.migrators);
           return (this.mode === 'all' || this.mode === 'notable') && this.birds.length > 0;
         },
         listTitle() {
           if (this.mode === 'hotspots') return `${this.hotspots.length} hotspots`;
-          if (this.mode === 'migrators') return 'Farthest north in the last 20 days';
+          if (this.mode === 'migrators') return this.migrators.weekends;
           return `${this.birds.length} species in the last ${this.days === 1 ? 'day' : `${this.days} days`}`;
+        },
+        migratorGroups() {
+          return [
+            { id: 'north', label: 'Moving north', birds: this.migrators.north },
+            { id: 'south', label: 'Moving south', birds: this.migrators.south }
+          ];
         },
         legend() {
           if (this.mode === 'species') {
@@ -547,7 +606,7 @@
 
         async ebird(path) {
           const response = await fetch(API + path, { headers: { 'X-eBirdApiToken': this.apiKey } });
-          if (!response.ok) throw new Error(`eBird answered with status ${response.status}`);
+          if (!response.ok) throw Object.assign(new Error(`eBird answered with status ${response.status}`), { status: response.status });
           return response.json();
         },
         // Runs one search. A newer search makes an older one's answer irrelevant.
@@ -561,7 +620,7 @@
           } catch (error) {
             if (id !== this.requestId) return;
             console.error('Error fetching data:', error);
-            this.message = 'Could not get data from eBird. Check your connection and try again.';
+            this.message = error.status === 429 ? LIMIT_MESSAGE : 'Could not get data from eBird. Check your connection and try again.';
           } finally {
             if (id === this.requestId) this.loading = '';
           }
@@ -1013,66 +1072,153 @@
           return this.seenNames.has(normalizeName(bird.comName));
         },
 
-        // Top migrators: the 10 species whose northern edge moved farthest north in the last 20 days
+        // Top migrators: which birds near the search location have moved north or south.
+        // It compares the last full weekend with one three weeks before, when birders are out in similar numbers.
 
-        miles(latDiff) {
-          return Math.round(latDiff * 69);
+        migrationSites() {
+          const here = L.latLng(this.center);
+          const byDistance = MIGRATION_SITES
+            .map(([code, lat, lng]) => ({ code, place: L.latLng(lat, lng), km: here.distanceTo([lat, lng]) / 1000 }))
+            .sort((a, b) => a.km - b.km);
+          if (byDistance[0].km > MIGRATION_MAX_KM) return [];
+          const chosen = [];
+          byDistance.forEach(site => {
+            const tooClose = chosen.some(other => other.place.distanceTo(site.place) < MIGRATION_SITE_GAP_KM * 1000);
+            if (chosen.length < MIGRATION_SITE_COUNT && !tooClose) chosen.push(site);
+          });
+          return chosen;
+        },
+        // The Saturday and Sunday of the last weekend that is over, and of the earlier one
+        migrationWeekends() {
+          const today = new Date();
+          const sinceSaturday = today.getDay() === 0 ? 8 : today.getDay() + 1;
+          const weekend = daysBack => [daysBack, daysBack - 1].map(back => new Date(today.getFullYear(), today.getMonth(), today.getDate() - back));
+          return { recent: weekend(sinceSaturday), earlier: weekend(sinceSaturday + MIGRATION_WEEKS * 7) };
+        },
+        weekendLabel([saturday, sunday]) {
+          const month = date => date.toLocaleDateString(undefined, { month: 'short' });
+          const end = month(saturday) === month(sunday) ? sunday.getDate() : `${month(sunday)} ${sunday.getDate()}`;
+          return `${month(saturday)} ${saturday.getDate()}–${end}`;
         },
         async topMigrators() {
           this.stopPicking();
           this.reset();
           this.mode = 'migrators';
           this.searchQuery = '';
-          if (this.migrators.length) return;
+          this.migrators = null;
           if (!await this.ensureCenter(true)) return;
+
+          const sites = this.migrationSites();
+          if (!sites.length) {
+            this.message = 'Top migrators only covers North America and Hawaii. Pick a place there to compare birds.';
+            return;
+          }
+          const weekends = this.migrationWeekends();
+          const key = [weekends.recent[0].toDateString(), ...sites.map(site => site.code)].join();
+          try {
+            const saved = JSON.parse(localStorage.getItem(MIGRATION_KEY));
+            if (saved && saved.key === key) {
+              this.migrators = saved.result;
+              return;
+            }
+          } catch (error) { /* storage can be turned off */ }
 
           const run = { cancelled: false };
           this.migratorRun = run;
-          const { lat, lng } = this.center;
-          const queue = this.speciesArray.slice();
-          const total = queue.length;
-          const found = [];
-          let done = 0;
-          let failed = 0;
+          // Finished lookups are kept, so trying again only asks for the missing ones
+          if (!this.migrationCache) this.migrationCache = new Map();
+          const lookups = [];
+          Object.keys(weekends).forEach(period => weekends[period].forEach(date => sites.forEach(site => {
+            const day = `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
+            lookups.push({ period, site: site.code, path: `/data/obs/${site.code}/historic/${day}?cat=species&maxResults=10000` });
+          })));
+          const queue = lookups.filter(lookup => !this.migrationCache.has(lookup.path));
+          const retried = new Set();
+          let done = lookups.length - queue.length;
+          let problem = null;
+          const showProgress = () => { this.loading = `Comparing birds near you (${Math.round(done / lookups.length * 100)}%)...`; };
+          showProgress();
           const worker = async () => {
-            while (queue.length && !run.cancelled) {
-              const species = queue.shift();
+            while (queue.length && !run.cancelled && !problem) {
+              const lookup = queue.shift();
+              const started = Date.now();
               try {
-                const data = await this.ebird(`/data/nearest/geo/recent/${species.speciesCode}?lat=${lat.toFixed(4)}&lng=${lng.toFixed(4)}&back=30`);
-                const latDiff = this.northwardShift(data);
-                if (latDiff > 0) found.push({ comName: species.comName, speciesCode: species.speciesCode, latDiff });
+                const data = await this.ebird(lookup.path);
+                this.migrationCache.set(lookup.path, data.map(o => [o.speciesCode, o.comName, o.locId, o.lat]));
+                done++;
+                if (!run.cancelled) showProgress();
               } catch (error) {
                 console.error('Error fetching data:', error);
-                failed++;
-                // Stop early when eBird is refusing everything
-                if (failed >= 20 && failed > done / 2) queue.length = 0;
+                if (error.status === 429 || retried.has(lookup)) problem = error;
+                else {
+                  retried.add(lookup);
+                  queue.push(lookup);
+                }
               }
-              done++;
-              if (!run.cancelled) this.loading = `Comparing ${total} species (${done} done)...`;
+              // Four workers at this pace stay under eBird's limit of 25 requests in 5 seconds
+              await new Promise(resolve => setTimeout(resolve, Math.max(0, 900 - (Date.now() - started))));
             }
           };
-          // A few at a time, to go easy on eBird
-          await Promise.all(Array.from({ length: 6 }, worker));
+          await Promise.all(Array.from({ length: 4 }, worker));
           if (run.cancelled) return;
           this.migratorRun = null;
           this.loading = '';
-          if (failed >= 20) {
-            this.message = 'eBird did not answer for many species. Please try again later.';
+          if (problem) {
+            this.message = problem.status === 429 ? LIMIT_MESSAGE : 'Could not get all the data from eBird. Tap Top migrators to continue.';
             return;
           }
-          this.migrators = found.sort((a, b) => b.latDiff - a.latDiff).slice(0, 10);
-          if (!this.migrators.length) this.message = 'No species moved north in the last 20 days.';
+          const shifts = this.migrationShifts(lookups.map(lookup => ({ ...lookup, sightings: this.migrationCache.get(lookup.path) })));
+          this.migrators = {
+            north: shifts.filter(bird => bird.miles > 0).sort((a, b) => b.miles - a.miles).slice(0, 10),
+            south: shifts.filter(bird => bird.miles < 0).sort((a, b) => a.miles - b.miles).slice(0, 10).map(bird => ({ ...bird, miles: -bird.miles })),
+            places: sites.length,
+            weekends: `${this.weekendLabel(weekends.recent)} compared with ${this.weekendLabel(weekends.earlier)}`
+          };
+          try {
+            localStorage.setItem(MIGRATION_KEY, JSON.stringify({ key, result: this.migrators }));
+          } catch (error) { /* storage can be full or turned off */ }
         },
-        northwardShift(data) {
-          if (data.length <= 200) return 0; // too few sightings to compare
-          const now = Date.now();
-          let older = -Infinity;
-          let newer = -Infinity;
-          data.forEach(o => {
-            if ((now - parseDate(o.obsDt)) / DAY > 20) older = Math.max(older, o.lat);
-            else newer = Math.max(newer, o.lat);
+        // How far the middle of each bird's range moved between the two weekends.
+        // A middle (median) ignores a lone stray, and a county counts at most once a day however many people report the bird.
+        migrationShifts(lookups) {
+          const birds = new Map();
+          lookups.forEach(({ period, site, sightings }) => sightings.forEach(([speciesCode, comName, locId, lat]) => {
+            if (!birds.has(speciesCode)) birds.set(speciesCode, { speciesCode, comName, earlier: [], recent: [] });
+            birds.get(speciesCode)[period].push({ site, locId, lat });
+          }));
+          const siteLat = new Map(MIGRATION_SITES.map(([code, lat]) => [code, lat]));
+          const middle = sightings => {
+            const lats = Array.from(new Map(sightings.map(o => [o.locId, o.lat])).values()).sort((a, b) => a - b);
+            return (lats[Math.floor((lats.length - 1) / 2)] + lats[Math.ceil((lats.length - 1) / 2)]) / 2;
+          };
+          const shifts = [];
+          birds.forEach(({ speciesCode, comName, earlier, recent }) => {
+            if (Math.min(earlier.length, recent.length) < MIGRATION_MIN_SIGHTINGS) return;
+            const miles = Math.round((middle(recent) - middle(earlier)) * MILES_PER_DEGREE);
+            if (Math.abs(miles) < MIGRATION_MIN_MILES) return;
+            const trend = this.migrationTrend(earlier, recent, siteLat);
+            // The counties where the bird came and went must agree with the direction
+            if (Math.sign(trend) !== Math.sign(miles) || Math.abs(trend) < MIGRATION_MIN_TREND) return;
+            shifts.push({ speciesCode, comName, miles });
           });
-          return Number.isFinite(older) && Number.isFinite(newer) ? newer - older : 0;
+          return shifts;
+        },
+        // Compares each county with itself. Above 0, the bird gained ground in the north or lost it in the south.
+        // About 2 or more, either way, is unlikely to be chance (it works like a z-score).
+        migrationTrend(earlier, recent, siteLat) {
+          const all = earlier.concat(recent);
+          const center = all.reduce((sum, o) => sum + siteLat.get(o.site), 0) / all.length;
+          const change = new Map();
+          recent.forEach(o => change.set(o.site, (change.get(o.site) || 0) + 1));
+          earlier.forEach(o => change.set(o.site, (change.get(o.site) || 0) - 1));
+          let sum = 0;
+          let spread = 0;
+          change.forEach((days, site) => {
+            const pull = days * (siteLat.get(site) - center);
+            sum += pull;
+            spread += pull * pull;
+          });
+          return spread ? sum / Math.sqrt(spread) : 0;
         },
         cancelMigrators() {
           if (!this.migratorRun) return;
